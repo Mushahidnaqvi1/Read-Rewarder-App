@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Read Rewards</title>
+<style>
+:root{--bg:#000;--fg:#fff;--dim:#8a8a8a;--line:#2a2a2a;--font:"Inter","Helvetica Neue",Arial,sans-serif;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:dark}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:var(--font);font-size:16px;line-height:1.5}
+main{max-width:480px;margin:0 auto;padding:24px 20px}
+h1{font-size:28px;font-weight:600;margin:8px 0 4px}
+p{color:var(--dim);margin:4px 0 16px}
+.coins{font-size:48px;font-weight:600;margin:24px 0 0}
+.row{display:flex;gap:10px;align-items:center;margin:14px 0}
+button,.btn,input{font:inherit;color:var(--fg);background:var(--bg);border:1px solid var(--fg);border-radius:8px;padding:12px 16px}
+button,.btn{cursor:pointer;display:inline-block;text-align:center}
+button.solid,.btn.solid{background:var(--fg);color:var(--bg)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--fg);outline-offset:2px}
+button:disabled{opacity:.4}
+input{width:100%;border-color:var(--line)}
+input[type=file]{display:none}
+.bar{height:4px;background:var(--line);border-radius:2px;overflow:hidden;margin:6px 0}
+.bar i{display:block;height:100%;background:var(--fg);width:0}
+.hdr{position:sticky;top:env(safe-area-inset-top,0px);background:var(--bg);padding:10px 12px;border-bottom:1px solid var(--line);z-index:5}
+.hdr .top{display:flex;justify-content:space-between;align-items:center;font-size:14px}
+.hdr button{padding:6px 12px;font-size:14px}
+#view{padding:8px;text-align:center}
+canvas{max-width:100%;background:#fff}
+pre{white-space:pre-wrap;text-align:left;font-family:var(--font);padding:8px 12px;line-height:1.7}
+.nav{position:sticky;bottom:env(safe-area-inset-bottom,0px);display:flex;gap:10px;padding:10px 12px;background:var(--bg);border-top:1px solid var(--line)}
+.nav button{flex:1}
+.ov{position:fixed;inset:0;background:var(--bg);z-index:20;display:flex;align-items:center;justify-content:center;padding:24px}
+.ov>div{width:100%;max-width:320px}
+.hide{display:none!important}
+.status{font-size:13px;color:var(--dim)}
+</style>
+</head>
+<body>
+<main id="home">
+  <h1>Read Rewards</h1>
+  <p>Read for 15 minutes, earn 20 coins. 1,000 coins equal $1.</p>
+  <div class="coins" id="coins">0</div>
+  <p id="todayInfo"></p>
+
+  <label class="btn solid" for="file" style="display:block;margin-top:20px">Choose a file</label>
+  <input type="file" id="file" accept=".pdf,.txt,application/pdf,text/plain">
+  <p id="fileName" style="margin-top:8px">PDF and TXT files. For Word or PowerPoint, save as PDF first.</p>
+
+  <div class="row"><input id="timerMin" type="number" min="1" max="240" inputmode="numeric" placeholder="Timer in minutes (optional)"></div>
+  <button class="solid" id="start" style="width:100%" disabled>Start reading</button>
+
+  <hr style="border:0;border-top:1px solid var(--line);margin:28px 0">
+  <div id="pinBox">
+    <p>Parent setup: choose a PIN. Students need it to return after leaving the app.</p>
+    <div class="row"><input id="pinNew" type="password" inputmode="numeric" maxlength="8" placeholder="PIN (4 to 8 digits)"><button id="pinSet">Save</button></div>
+    <p id="pinMsg" class="status"></p>
+    <label class="status" style="display:flex;gap:10px;align-items:center"><input type="checkbox" id="camToggle" style="width:auto"> Camera check while reading</label>
+  </div>
+  <button id="settings" class="hide" style="width:100%">Settings (parent PIN)</button>
+</main>
+
+<section id="reader" class="hide">
+  <div class="hdr">
+    <div class="top"><span id="rCoins"></span><span id="rTimer"></span><button id="exit">Change file</button></div>
+    <div class="bar"><i id="prog"></i></div>
+    <div class="status" id="rStatus"></div>
+  </div>
+  <div id="view"></div>
+  <div class="nav" id="nav"><button id="prev">Previous</button><span id="pg" class="status" style="align-self:center"></span><button id="next">Next</button></div>
+</section>
+
+<div class="ov hide" id="lock"><div>
+  <h1 id="lockTitle">Enter parent PIN</h1>
+  <p id="lockSub">Reading is paused.</p>
+  <input id="lockPin" type="password" inputmode="numeric" maxlength="8" placeholder="PIN">
+  <p id="lockErr" class="status"></p>
+  <button class="solid" id="lockOk" style="width:100%">Unlock</button>
+  <button id="lockBack" style="width:100%;margin-top:10px" class="hide">Keep reading</button>
+</div></div>
+
+<div class="ov hide" id="cam"><div>
+  <h1 id="camTitle"></h1><p id="camSub"></p>
+  <video id="vid" playsinline muted style="width:100%;border-radius:8px;transform:scaleX(-1)"></video>
+  <button class="solid hide" id="camRetry" style="width:100%">Try again</button>
+  <button class="hide" id="camCancel" style="width:100%;margin-top:10px">Change file</button>
+</div></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+const COINS_PER_BLOCK=20, BLOCK_SEC=900, DAILY_CAP=200, IDLE_MS=120000, MIN_TURN_MS=5000;
+const $=id=>document.getElementById(id);
+let S={coins:0,day:"",earned:0,pin:""};
+const today=()=>new Date().toISOString().slice(0,10);
+function load(){try{const r=localStorage.getItem("rr1");if(r)S=Object.assign(S,JSON.parse(r))}catch(e){}
+  if(S.day!==today()){S.day=today();S.earned=0}}
+function save(){try{localStorage.setItem("rr1",JSON.stringify(S))}catch(e){}}
+async function hash(t){const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("rr-salt:"+t));
+  return Array.from(new Uint8Array(b)).map(x=>x.toString(16).padStart(2,"0")).join("")}
+function renderHome(){
+  $("coins").textContent=S.coins.toLocaleString()+" coins";
+  $("todayInfo").textContent="Today: "+S.earned+" of "+DAILY_CAP+" coins earned. Worth $"+(S.coins/1000).toFixed(2)+" in total.";
+  $("pinBox").classList.toggle("hide",!!S.pin&&!editingPin);
+  $("settings").classList.toggle("hide",!S.pin||editingPin);
+  $("camToggle").checked=S.cam!==false;
+}
+let editingPin=false;load();renderHome();
+
+// PIN setup
+$("pinSet").onclick=async()=>{
+  const v=$("pinNew").value.trim();
+  if(v===""&&S.pin){}
+  else if(!/^\d{4,8}$/.test(v)){$("pinMsg").textContent="Use 4 to 8 digits.";return}
+  else S.pin=await hash(v);
+  S.cam=$("camToggle").checked;save();$("pinNew").value="";editingPin=false;$("pinMsg").textContent="";$("fileName").textContent="PIN saved. Now choose a file.";renderHome();
+};
+
+// File handling
+let file=null;
+$("file").onchange=e=>{file=e.target.files[0]||null;
+  $("fileName").textContent=file?file.name:"No file chosen.";$("start").disabled=!file};
+
+// Session state
+let pdf=null,page=1,active=0,block=0,lastAct=0,lastTurn=0,timerLeft=null,tick=null,awayLocked=false,mode="";
+const away=()=>document.visibilityState!=="visible"||awayLocked;
+function act(){lastAct=Date.now()}
+
+$("start").onclick=async()=>{
+  if(!file)return;
+  if(!S.pin){$("fileName").textContent="Set a parent PIN first.";return}
+  $("home").classList.add("hide");$("reader").classList.remove("hide");
+  const t=parseInt($("timerMin").value,10);timerLeft=t>0?t*60:null;
+  active=0;block=0;awayLocked=false;lastAct=Date.now();lastTurn=0;nextCheck=5;checking=false;camFail=false;abort=false;
+  $("view").innerHTML="Loading…";
+  try{
+    if(/\.pdf$/i.test(file.name)||file.type==="application/pdf"){
+      mode="pdf";
+      pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+      pdf=await pdfjsLib.getDocument({data:await file.arrayBuffer()}).promise;page=1;
+      $("nav").classList.remove("hide");await showPage();
+    }else{
+      mode="txt";$("nav").classList.add("hide");
+      const pre=document.createElement("pre");pre.textContent=await file.text();
+      $("view").innerHTML="";$("view").appendChild(pre);
+    }
+  }catch(e){$("view").textContent="Could not open this file. Try another PDF or TXT.";}
+  clearInterval(tick);tick=setInterval(step,1000);step();
+};
+
+async function showPage(){
+  const p=await pdf.getPage(page);
+  const w=Math.min(window.innerWidth-16,900),vp0=p.getViewport({scale:1});
+  const sc=w/vp0.width,dpr=window.devicePixelRatio||1,vp=p.getViewport({scale:sc*dpr});
+  const c=document.createElement("canvas");c.width=vp.width;c.height=vp.height;c.style.width=(vp.width/dpr)+"px";
+  await p.render({canvasContext:c.getContext("2d"),viewport:vp}).promise;
+  $("view").innerHTML="";$("view").appendChild(c);window.scrollTo(0,0);
+  $("pg").textContent="Page "+page+" of "+pdf.numPages;
+}
+function turn(d){
+  if(!pdf)return;const n=page+d;if(n<1||n>pdf.numPages)return;
+  const now=Date.now();
+  if(now-lastTurn>=MIN_TURN_MS)act(); // turning pages too fast does not count as reading
+  lastTurn=now;page=n;showPage();
+}
+$("prev").onclick=()=>turn(-1);$("next").onclick=()=>turn(1);
+window.addEventListener("scroll",()=>{if(!$("reader").classList.contains("hide")&&mode==="txt")act()},{passive:true});
+
+let nextCheck=0,checking=false,camFail=false,abort=false,stream=null,fd=null;
+function stopCam(){try{stream&&stream.getTracks().forEach(t=>t.stop())}catch(e){}stream=null}
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+function camMsg(t,s,retry){$("camTitle").textContent=t;$("camSub").textContent=s;
+  $("camRetry").classList.toggle("hide",!retry);$("camCancel").classList.toggle("hide",!retry);$("vid").classList.toggle("hide",!!retry)}
+function failCheck(m){stopCam();checking=false;camFail=true;camMsg("Camera check failed",m,true)}
+async function runCheck(){
+  checking=true;camFail=false;$("cam").classList.remove("hide");
+  camMsg("Camera check","Look at the screen, then slowly move your head side to side.",false);
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user"},audio:false});
+    if(abort){stopCam();return}
+    const v=$("vid");v.srcObject=stream;await v.play();
+  }catch(e){failCheck("Camera is blocked or unavailable. Allow camera access, then try again.");return}
+  if("FaceDetector" in window&&!fd){try{fd=new FaceDetector({fastMode:true,maxDetectedFaces:1})}catch(e){}}
+  const c=document.createElement("canvas");c.width=160;c.height=120;
+  const g=c.getContext("2d",{willReadFrequently:true});
+  let seen=0,minX=9,maxX=-9,hits=0,prev=null;
+  for(let i=0;i<48&&!abort;i++){
+    await sleep(250);g.drawImage($("vid"),0,0,160,120);
+    if(fd){try{const f=await fd.detect(c);if(f.length){const b=f[0].boundingBox,x=(b.x+b.width/2)/b.width;seen++;minX=Math.min(minX,x);maxX=Math.max(maxX,x)}}catch(e){}}
+    else{const d=g.getImageData(0,0,160,120).data;if(prev){let n=0;for(let k=0;k<d.length;k+=64)if(Math.abs(d[k]-prev[k])>30)n++;if(n>40)hits++}prev=d}
+  }
+  if(abort)return;
+  stopCam();
+  const ok=fd?(seen>=8&&maxX-minX>=0.25):hits>=6;
+  if(ok){checking=false;camFail=false;$("cam").classList.add("hide");nextCheck=active+300+Math.floor(Math.random()*900)}
+  else failCheck(fd?"No face found moving side to side. Face the camera and try again.":"No movement detected. Face the camera and try again.");
+}
+$("camRetry").onclick=runCheck;$("camCancel").onclick=()=>finish("Choose your next file.");
+
+function step(){
+  const idle=Date.now()-lastAct>IDLE_MS;
+  const capped=S.earned>=DAILY_CAP;
+  let st="Reading counts.";
+  if(document.visibilityState!=="visible"||awayLocked)st="Paused: app left the screen.";
+  else if(S.cam!==false&&(checking||camFail))st="Paused: camera check.";
+  else if(idle)st="Paused: turn a page or scroll to continue.";
+  else if(capped)st="Daily limit reached. Reading no longer earns coins.";
+  else{
+    active++;block++;if(S.cam!==false&&active>=nextCheck)runCheck();
+    if(block>=BLOCK_SEC){block=0;const g=Math.min(COINS_PER_BLOCK,DAILY_CAP-S.earned);S.coins+=g;S.earned+=g;save()}
+  }
+  if(timerLeft!==null&&document.visibilityState==="visible"&&!awayLocked){timerLeft--;
+    if(timerLeft<=0){finish("Timer finished.");return}}
+  $("rCoins").textContent=S.coins.toLocaleString()+" coins";
+  $("rTimer").textContent=timerLeft!==null?fmt(timerLeft):fmt(active);
+  $("prog").style.width=(block/BLOCK_SEC*100)+"%";
+  $("rStatus").textContent=st;
+}
+const fmt=s=>String(Math.floor(s/60)).padStart(2,"0")+":"+String(s%60).padStart(2,"0");
+
+function finish(msg){
+  clearInterval(tick);pdf=null;abort=true;checking=false;camFail=false;stopCam();$("cam").classList.add("hide");
+  $("reader").classList.add("hide");$("home").classList.remove("hide");
+  $("fileName").textContent=msg+" You read for "+Math.floor(active/60)+" min.";
+  file=null;$("file").value="";$("start").disabled=true;renderHome();
+}
+
+// Lock: leaving the app or pressing Exit needs the parent PIN
+let lockMode="";
+function showLock(m){
+  lockMode=m;$("lock").classList.remove("hide");$("lockPin").value="";$("lockErr").textContent="";
+  $("lockTitle").textContent="Enter parent PIN";
+  $("lockSub").textContent=m==="settings"?"Needed to change the PIN.":"You left the app. Reading is paused.";
+  $("lockBack").classList.toggle("hide",m!=="settings");
+}
+document.addEventListener("visibilitychange",()=>{
+  if(document.visibilityState==="hidden"&&!$("reader").classList.contains("hide")&&S.pin){
+    awayLocked=true;showLock("away");
+  }
+});
+$("exit").onclick=()=>finish("Choose your next file.");
+$("settings").onclick=()=>showLock("settings");
+$("lockBack").onclick=()=>$("lock").classList.add("hide");
+$("lockOk").onclick=async()=>{
+  const h=await hash($("lockPin").value.trim());
+  if(h!==S.pin){$("lockErr").textContent="Wrong PIN. Try again.";return}
+  $("lock").classList.add("hide");
+  if(lockMode==="settings"){editingPin=true;renderHome()}else{awayLocked=false;act()}
+};
+</script>
+</body>
+</html>
